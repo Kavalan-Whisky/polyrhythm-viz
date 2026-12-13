@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>複節奏視覺化 Polyrhythm Visualizer｜比率、巢狀連音與 LCM 循環</title>
+<style>
+:root{--bg:#10131f;--panel:#1a1e30;--panel2:#232842;--ink:#eef0ff;--mut:#a8aed6;--a:#ffb454;--b:#4fd8c8;--c:#ff7ab6;--line:#333a5e}
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+header{padding:20px 16px 6px;max-width:1120px;margin:0 auto}
+h1{font-size:clamp(22px,4.5vw,34px);margin:0 0 4px}.sub{color:var(--mut);margin:0 0 6px;font-size:15px}
+main{max-width:1120px;margin:0 auto;padding:10px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1fr) 330px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#141830}
+#circle{aspect-ratio:1/1;max-height:560px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 13px;font-size:15px;cursor:pointer;min-height:42px}
+button:hover{border-color:var(--a)}button.primary{background:var(--a);color:#241503;border-color:var(--a);font-weight:700}
+button[aria-pressed="true"]{background:var(--b);color:#06231f;border-color:var(--b);font-weight:700}
+label.ctl{display:block;font-size:14px;color:var(--mut);margin:12px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--a);height:32px}
+select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:15px;min-height:40px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:9px 11px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.lane{margin:12px 0}.lane .lab{font-size:13px;color:var(--mut);margin-bottom:4px}
+.track{position:relative;height:34px;background:#141830;border:1px solid var(--line);border-radius:8px}
+.tick{position:absolute;top:4px;width:3px;height:24px;border-radius:2px;transform:translateX(-50%)}
+.tick span{position:absolute;top:24px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--mut);white-space:nowrap}
+.playhead{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.85;pointer-events:none}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:right}th:first-child,td:first-child{text-align:left}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin-top:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:4px}
+footer{max-width:1120px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:13px}
+.note{font-size:13px;color:var(--mut)} .big{font-size:30px;font-weight:800;text-align:center;letter-spacing:1px}
+</style>
+</head>
+<body>
+<header>
+<h1>🥁 複節奏視覺化 Polyrhythm Visualizer</h1>
+<p class="sub">在同一個循環裡疊上兩層不同拍數（例如 3:2、5:4、7:4），看它們如何對齊、錯開，再用巢狀連音把一拍再切碎。所有位置都以「循環的分數」精確計算。</p>
+</header>
+<main>
+<section class="card">
+<div class="big" id="ratioBig">3 : 2</div>
+<canvas id="circle" width="720" height="720" aria-label="圓形複節奏圖"></canvas>
+<div class="legend">
+<span><span class="dot" style="background:var(--a)"></span>A 層（外圈）</span>
+<span><span class="dot" style="background:var(--b)"></span>B 層（內圈）</span>
+<span><span class="dot" style="background:var(--c)"></span>巢狀連音（最內圈）</span>
+<span>白線＝播放頭；同角度重疊＝兩層同時落點</span>
+</div>
+<div id="lanes"></div>
+<div class="row">
+<button class="primary" id="playBtn">▶ 播放</button>
+<button id="stopBtn">■ 停止</button>
+<span class="note" id="audioNote"></span>
+</div>
+<div class="stats" id="stats"></div>
+</section>
+<aside class="card">
+<h2 style="margin-top:0;font-size:18px">設定</h2>
+<div class="row" id="presets"></div>
+<label class="ctl">A 層拍數 <b id="aVal">3</b></label>
+<input type="range" id="aRange" min="1" max="12" step="1" value="3">
+<label class="ctl">B 層拍數 <b id="bVal">2</b></label>
+<input type="range" id="bRange" min="1" max="12" step="1" value="2">
+<label class="ctl">速度 Tempo（以 B 層每拍 BPM 計）<b id="bpmVal">90</b></label>
+<input type="range" id="bpmRange" min="30" max="200" step="1" value="90">
+<label class="ctl">巢狀連音：把 A 層每一拍再切成</label>
+<div class="row">
+<select id="nestedSel" aria-label="巢狀連音切分">
+<option value="0">關閉</option><option value="2">2（二連音）</option>
+<option value="3" selected>3（三連音）</option><option value="4">4</option>
+<option value="5">5（五連音）</option><option value="6">6</option><option value="7">7</option>
+</select>
+<label class="note"><input type="checkbox" id="nestedOne"> 只切 A 層第 1 拍</label>
+</div>
+<p class="note">例：A=5、B=4、巢狀=3，就是「五連音的每一拍裡再塞三連音」——巢狀層每循環共 15 個落點，位置為 (i + j/3)/5。</p>
+<h3 style="font-size:16px">落點時刻（循環分數）</h3>
+<div style="overflow-x:auto"><table id="eventTable"></table></div>
+<p class="note">簡化說明：本頁把一個循環視為等長的抽象小節，速度以 B 層每拍 BPM 換算循環長度；真實樂譜中複節奏的記譜方式（連音括號、拍號）不在此模擬範圍。點擊聲為合成短音，非真實樂器取樣。</p>
+</aside>
+</main>
+<footer>免責聲明：本網站僅供教育與資訊用途，協助理解複節奏的時間比例；不構成任何專業音樂教學或演出建議。所有計算皆在本機瀏覽器完成，不上傳任何資料。</footer>
+<script>
+(function(){
+'use strict';
+function gcd(a,b){a=Math.abs(a);b=Math.abs(b);while(b){var t=a%b;a=b;b=t;}return a;}
+function lcm(a,b){return a/gcd(a,b)*b;}
+function beatFractions(n){var r=[];for(var i=0;i<n;i++)r.push(i/n);return r;}
+function coincidences(a,b){var g=gcd(a,b),r=[];for(var i=0;i<g;i++)r.push(i/g);return r;}
+/* Nested tuplet: subdivide A-layer beats into `inner` equal parts.
+   beatIndex null => every outer beat; otherwise only that beat (0-based). */
+function nestedPositions(outer,inner,beatIndex){
+  var r=[],beats=(beatIndex==null)?beatFractions(outer).map(function(_,i){return i;}):[beatIndex];
+  beats.forEach(function(i){for(var j=0;j<inner;j++)r.push((i+j/inner)/outer);});
+  return r.sort(function(x,y){return x-y;});
+}
+function secondsPerCycle(bpm,referenceBeats){return (60/bpm)*referenceBeats;}
+function eventTimes(fractions,bpm,referenceBeats){
+  var c=secondsPerCycle(bpm,referenceBeats);
+  return fractions.map(function(f){return f*c;});
+}
+/* Merged, sorted event list for layers [{name,beats}] plus optional nested layer. */
+function mergedEvents(a,b,nested,beatIndex){
+  var ev=[];
+  beatFractions(a).forEach(function(f,i){ev.push({fraction:f,layer:'A',index:i});});
+  beatFractions(b).forEach(function(f,i){ev.push({fraction:f,layer:'B',index:i});});
+  if(nested>0)nestedPositions(a,nested,beatIndex).forEach(function(f,i){ev.push({fraction:f,layer:'N',index:i});});
+  ev.sort(function(x,y){return x.fraction-y.fraction||x.layer.localeCompare(y.layer);});
+  return ev;
+}
+function fracLabel(f,den){ /* exact fraction label on the LCM grid */
+  var num=Math.round(f*den),g=gcd(num,den)||1;
+  if(num===0)return '0';
+  return (num/g)+'/'+(den/g);
+}
+var PRESETS={'3:2':[3,2],'4:3':[4,3],'5:4':[5,4],'7:4':[7,4],'5:3':[5,3],'7:5':[7,5],'9:8':[9,8],'4:5':[4,5]};
+var state={a:3,b:2,bpm:90,nested:3,nestedOne:false,playing:false,phase:0};
+var PITCH={A:880,B:587.33,N:1318.5};
+var $=function(id){return document.getElementById(id);};
+
+function gridDen(){var d=lcm(state.a,state.b);if(state.nested>0)d=lcm(d,state.a*state.nested);return d;}
+function render(){
+  $('ratioBig').textContent=state.a+' : '+state.b+(state.nested>0?'  ＋巢狀×'+state.nested:'');
+  $('aVal').textContent=state.a;$('bVal').textContent=state.b;$('bpmVal').textContent=state.bpm;
+  var L=lcm(state.a,state.b),coin=coincidences(state.a,state.b);
+  var cyc=secondsPerCycle(state.bpm,state.b);
+  var stats=[
+    ['LCM 最小公倍數格',L+' 格'],
+    ['A 每 '+(L/state.a)+' 格落點','B 每 '+(L/state.b)+' 格落點'],
+    ['循環內重合點',coin.length+' 處'],
+    ['循環長度',cyc.toFixed(2)+' 秒'],
+    ['A 層間隔',(cyc/state.a).toFixed(3)+' 秒'],
+    ['B 層間隔',(cyc/state.b).toFixed(3)+' 秒']
+  ];
+  if(state.nested>0)stats.push(['巢狀落點/循環',nestedPositions(state.a,state.nested,state.nestedOne?0:null).length+' 個']);
+  $('stats').innerHTML=stats.map(function(s){return '<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div></div>';}).join('');
+  renderLanes();renderTable();drawCircle();
+}
+function laneHTML(label,fracs,color){
+  var den=gridDen();
+  var ticks=fracs.map(function(f){return '<div class="tick" style="left:'+(f*100)+'%;background:'+color+'"><span>'+fracLabel(f,den)+'</span></div>';}).join('');
+  return '<div class="lane"><div class="lab">'+label+'</div><div class="track">'+ticks+'<div class="playhead" data-ph style="left:'+(state.phase*100)+'%"></div></div></div>';
+}
+function renderLanes(){
+  var h=laneHTML('A 層：'+state.a+' 拍',beatFractions(state.a),'#ffb454')
+       +laneHTML('B 層：'+state.b+' 拍',beatFractions(state.b),'#4fd8c8');
+  if(state.nested>0)h+=laneHTML('巢狀層：A 每拍切 '+state.nested+(state.nestedOne?'（只切第 1 拍）':''),
+    nestedPositions(state.a,state.nested,state.nestedOne?0:null),'#ff7ab6');
+  $('lanes').innerHTML=h;
+}
+function renderTable(){
+  var ev=mergedEvents(state.a,state.b,state.nested,state.nestedOne?0:null);
+  var cyc=secondsPerCycle(state.bpm,state.b),den=gridDen();
+  var rows=ev.slice(0,60).map(function(e){
+    return '<tr><td>'+({A:'A 層',B:'B 層',N:'巢狀'})[e.layer]+' #'+(e.index+1)+'</td><td>'+fracLabel(e.fraction,den)+'</td><td>'+e.fraction.toFixed(4)+'</td><td>'+(e.fraction*cyc).toFixed(3)+' s</td></tr>';
+  }).join('');
+  $('eventTable').innerHTML='<tr><th>事件</th><th>分數</th><th>小數</th><th>時刻</th></tr>'+rows+
+    (ev.length>60?'<tr><td colspan="4">…共 '+ev.length+' 個事件，僅顯示前 60 個</td></tr>':'');
+}
+function drawCircle(){
+  var cv=$('circle');if(!cv||!cv.getContext)return;
+  var ctx;try{ctx=cv.getContext('2d');}catch(e){ctx=null;}
+  if(!ctx)return;
+  var W=cv.width,cx=W/2,cy=W/2;
+  ctx.clearRect(0,0,W,W);
+  function ring(fracs,r,color,rad){
+    ctx.strokeStyle='rgba(255,255,255,.14)';ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();
+    fracs.forEach(function(f,i){
+      var ang=-Math.PI/2+f*Math.PI*2,x=cx+Math.cos(ang)*r,y=cy+Math.sin(ang)*r;
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,i===0?rad+4:rad,0,Math.PI*2);ctx.fill();
+      if(i===0){ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();}
+    });
+  }
+  ring(beatFractions(state.a),W*0.42,'#ffb454',13);
+  ring(beatFractions(state.b),W*0.31,'#4fd8c8',11);
+  if(state.nested>0)ring(nestedPositions(state.a,state.nested,state.nestedOne?0:null),W*0.20,'#ff7ab6',7);
+  var ang=-Math.PI/2+state.phase*Math.PI*2;
+  ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cx,cy);
+  ctx.lineTo(cx+Math.cos(ang)*W*0.46,cy+Math.sin(ang)*W*0.46);ctx.stroke();
+  ctx.fillStyle='#eef0ff';ctx.font='bold 34px system-ui';ctx.textAlign='center';
+  ctx.fillText(state.a+':'+state.b,cx,cy+12);
+}
+/* ---- audio (graceful fallback) ---- */
+var audioCtx=null,schedTimer=null,rafId=null,nextCycleStart=0,scheduledCycle=-1;
+function ensureAudio(){
+  if(audioCtx)return true;
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC){$('audioNote').textContent='此瀏覽器不支援 WebAudio，僅顯示視覺化。';return false;}
+  try{audioCtx=new AC();}catch(e){$('audioNote').textContent='無法啟動音訊，僅顯示視覺化。';return false;}
+  return true;
+}
+function click(freq,when,accent){
+  if(!audioCtx)return;
+  var o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sine';o.frequency.value=freq;
+  g.gain.setValueAtTime(accent?0.5:0.32,when);
+  g.gain.exponentialRampToValueAtTime(0.001,when+0.09);
+  o.connect(g);g.connect(audioCtx.destination);o.start(when);o.stop(when+0.1);
+}
+function scheduleCycle(cycleStart){
+  var cyc=secondsPerCycle(state.bpm,state.b);
+  mergedEvents(state.a,state.b,state.nested,state.nestedOne?0:null).forEach(function(e){
+    click(PITCH[e.layer],cycleStart+e.fraction*cyc,e.fraction===0);
+  });
+}
+function play(){
+  if(state.playing)return;
+  var ok=ensureAudio();
+  state.playing=true;$('playBtn').textContent='♪ 播放中…';
+  var t0=performance.now();
+  if(ok){
+    if(audioCtx.resume)audioCtx.resume();
+    nextCycleStart=audioCtx.currentTime+0.06;scheduledCycle=0;
+    scheduleCycle(nextCycleStart);
+    schedTimer=setInterval(function(){
+      var cyc=secondsPerCycle(state.bpm,state.b);
+      while(nextCycleStart+cyc<audioCtx.currentTime+0.35){
+        nextCycleStart+=cyc;scheduledCycle++;scheduleCycle(nextCycleStart);
+      }
+    },80);
+  }
+  function frame(now){
+    if(!state.playing)return;
+    var cyc=secondsPerCycle(state.bpm,state.b);
+    if(ok&&audioCtx)state.phase=((audioCtx.currentTime-nextCycleStart)/cyc)%1;
+    else state.phase=(((now-t0)/1000)/cyc)%1;
+    if(state.phase<0)state.phase+=1;
+    drawCircle();
+    var phs=document.querySelectorAll('[data-ph]');
+    for(var i=0;i<phs.length;i++)phs[i].style.left=(state.phase*100)+'%';
+    rafId=requestAnimationFrame(frame);
+  }
+  rafId=requestAnimationFrame(frame);
+}
+function stop(){
+  state.playing=false;state.phase=0;
+  if(schedTimer)clearInterval(schedTimer);schedTimer=null;
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;
+  $('playBtn').textContent='▶ 播放';render();
+}
+function setRatio(a,b){state.a=Math.max(1,Math.min(12,a|0));state.b=Math.max(1,Math.min(12,b|0));
+  $('aRange').value=state.a;$('bRange').value=state.b;render();}
+Object.keys(PRESETS).forEach(function(name){
+  var btn=document.createElement('button');btn.textContent=name;
+  btn.addEventListener('click',function(){setRatio(PRESETS[name][0],PRESETS[name][1]);});
+  $('presets').appendChild(btn);
+});
+$('aRange').addEventListener('input',function(){state.a=+this.value;render();});
+$('bRange').addEventListener('input',function(){state.b=+this.value;render();});
+$('bpmRange').addEventListener('input',function(){state.bpm=+this.value;render();});
+$('nestedSel').addEventListener('change',function(){state.nested=+this.value;render();});
+$('nestedOne').addEventListener('change',function(){state.nestedOne=this.checked;render();});
+$('playBtn').addEventListener('click',play);
+$('stopBtn').addEventListener('click',stop);
+render();
+window.__app={gcd:gcd,lcm:lcm,beatFractions:beatFractions,coincidences:coincidences,
+  nestedPositions:nestedPositions,secondsPerCycle:secondsPerCycle,eventTimes:eventTimes,
+  mergedEvents:mergedEvents,fracLabel:fracLabel,PRESETS:PRESETS,state:state,
+  setRatio:setRatio,play:play,stop:stop,PITCH:PITCH};
+})();
+</script>
+</body>
+</html>
